@@ -1,0 +1,417 @@
+{% extends "music/base.html" %}
+{% block title %}{{ song.title }} | Music Similarity Search{% endblock %}
+
+{% block content %}
+{# 特徴量データをJavaScriptに安全に渡す (XSS対策済みの json_script タグを使用) #}
+{% if features_data %}
+  {{ features_data|json_script:"features-data" }}
+{% endif %}
+
+{# ── ヘッダー ── #}
+<div class="d-flex justify-content-between align-items-start mb-4">
+  <div>
+    <h2 class="mb-1">{{ song.title }}</h2>
+    <p class="text-muted mb-0">
+      {% if song.artist %}{{ song.artist }}{% else %}<em>アーティスト不明</em>{% endif %}
+      {% if song.duration %}&nbsp;・&nbsp;{{ song.duration_display }}{% endif %}
+      &nbsp;・&nbsp;<small>登録日: {{ song.created_at|date:"Y/m/d" }}</small>
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    {% if song.has_features %}
+      <a href="{% url 'music:search_by_id' song.id %}" class="btn btn-primary">類似曲を探す</a>
+    {% endif %}
+    <a href="{% url 'music:index' %}" class="btn btn-outline-secondary">一覧へ戻る</a>
+  </div>
+</div>
+
+{# ── 再生プレーヤー ── #}
+<div class="card mb-4">
+  <div class="card-header fw-semibold">再生</div>
+  <div class="card-body">
+    {% if song.audio_file %}
+      <audio controls preload="metadata" aria-label="{{ song.title }} の再生プレーヤー">
+        <source src="{{ song.audio_file.url }}">
+        お使いのブラウザは audio タグをサポートしていません。
+      </audio>
+    {% else %}
+      <p class="text-muted mb-0">音声ファイルが登録されていません。</p>
+    {% endif %}
+  </div>
+</div>
+
+{# ── 特徴量セクション ── #}
+{% if features_data %}
+<div class="card mb-4">
+  <div class="card-header fw-semibold">音声特徴量の詳細</div>
+  <div class="card-body">
+
+    <ul class="nav nav-tabs mb-4" role="tablist">
+      <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="tab-chroma" data-bs-toggle="tab"
+                data-bs-target="#pane-chroma" type="button" role="tab"
+                aria-controls="pane-chroma" aria-selected="true">
+          クロマグラム
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="tab-mfcc" data-bs-toggle="tab"
+                data-bs-target="#pane-mfcc" type="button" role="tab"
+                aria-controls="pane-mfcc" aria-selected="false">
+          MFCC
+        </button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button class="nav-link" id="tab-spectral" data-bs-toggle="tab"
+                data-bs-target="#pane-spectral" type="button" role="tab"
+                aria-controls="pane-spectral" aria-selected="false">
+          スペクトル特徴量
+        </button>
+      </li>
+    </ul>
+
+    <div class="tab-content">
+
+      {# ── クロマグラム タブ ── #}
+      <div class="tab-pane fade show active" id="pane-chroma" role="tabpanel"
+           aria-labelledby="tab-chroma">
+        <p class="text-muted small mb-2">
+          12音階それぞれのエネルギー分布 (平均 ± 1σ)。曲の調性・和声を表します。<br>
+          棒グラフ：平均エネルギー　薄い帯：標準偏差の範囲 (平均 ± σ)
+        </p>
+
+        {# 支配音階サマリー #}
+        <div class="d-flex gap-3 mb-3 flex-wrap">
+          <span class="badge bg-danger fs-6 px-3 py-2">
+            支配音階：<strong id="dominant-note">-</strong>
+          </span>
+          <span class="badge bg-warning text-dark fs-6 px-3 py-2">
+            上位3音階：<strong id="top3-notes">-</strong>
+          </span>
+        </div>
+
+        <div class="feature-chart-wrap mb-4">
+          <canvas id="chart-chroma" aria-label="クロマグラム棒グラフ" role="img"></canvas>
+        </div>
+
+        {# 数値テーブル (データはJSで挿入) #}
+        <div class="table-responsive">
+          <table class="table table-sm table-bordered text-center align-middle" id="chroma-table">
+            <thead class="table-light">
+              <tr id="chroma-header-row">
+                <th class="text-start">音階</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr id="chroma-rank-row"><th class="text-start">順位</th></tr>
+              <tr id="chroma-mean-row"><th class="text-start">平均</th></tr>
+              <tr id="chroma-std-row"><th class="text-start">標準偏差 (σ)</th></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="text-muted small mt-1">
+          赤色：最も強い音階　橙色：上位3位以内
+        </p>
+      </div>
+
+      {# ── MFCC タブ ── #}
+      <div class="tab-pane fade" id="pane-mfcc" role="tabpanel" aria-labelledby="tab-mfcc">
+        <p class="text-muted small mb-3">
+          メル周波数ケプストラム係数 (Mel-Frequency Cepstral Coefficients)。音色・音質の特徴を表します。<br>
+          棒グラフ：平均値（負の値は下方向）　薄い帯：標準偏差の範囲 (平均 ± σ)
+        </p>
+
+        <div class="feature-chart-wrap mb-4">
+          <canvas id="chart-mfcc" aria-label="MFCC棒グラフ" role="img"></canvas>
+        </div>
+
+        {# ヘッダーもデータもJSで生成 #}
+        <div class="table-responsive">
+          <table class="table table-sm table-bordered text-center align-middle">
+            <thead class="table-light">
+              <tr id="mfcc-header-row"><th class="text-start">係数</th></tr>
+            </thead>
+            <tbody>
+              <tr id="mfcc-mean-row"><th class="text-start">平均</th></tr>
+              <tr id="mfcc-std-row"><th class="text-start">標準偏差 (σ)</th></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="alert alert-light small mt-2">
+          <strong>MFCC1</strong>：全体的なエネルギー量&emsp;
+          <strong>MFCC2〜4</strong>：スペクトルの傾き・形状&emsp;
+          <strong>MFCC5〜13</strong>：細かい音色の差異
+        </div>
+      </div>
+
+      {# ── スペクトル特徴量 タブ ── #}
+      <div class="tab-pane fade" id="pane-spectral" role="tabpanel" aria-labelledby="tab-spectral">
+        <p class="text-muted small mb-3">
+          音の明るさ・高周波成分の分布・ノイズ感の指標です。
+        </p>
+
+        <table class="table table-bordered align-middle">
+          <thead class="table-light">
+            <tr>
+              <th class="col-feature-name">特徴量</th>
+              <th class="col-feature-value">計算値 (平均 ± σ)</th>
+              <th class="col-feature-desc">説明</th>
+              <th>解釈</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>スペクトル重心</strong><br><small class="text-muted">Spectral Centroid</small></td>
+              <td id="sp-centroid-val" class="font-monospace">-</td>
+              <td class="text-muted small">周波数帯域内のエネルギーの「重心」位置 (Hz)。値が高いほど高音成分が多い。</td>
+              <td id="sp-centroid-interp">-</td>
+            </tr>
+            <tr>
+              <td><strong>スペクトルロールオフ</strong><br><small class="text-muted">Spectral Rolloff</small></td>
+              <td id="sp-rolloff-val" class="font-monospace">-</td>
+              <td class="text-muted small">全エネルギーの85%が含まれる周波数 (Hz)。音の高音域の広がりを示す。</td>
+              <td id="sp-rolloff-interp">-</td>
+            </tr>
+            <tr>
+              <td><strong>ゼロ交差率</strong><br><small class="text-muted">Zero Crossing Rate</small></td>
+              <td id="sp-zcr-val" class="font-monospace">-</td>
+              <td class="text-muted small">波形が1フレーム内で正負を交差する回数の割合。ノイズ感・打楽器成分の指標。</td>
+              <td id="sp-zcr-interp">-</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+    </div>{# /tab-content #}
+  </div>
+</div>
+
+{% else %}
+<div class="alert alert-warning">
+  特徴量データがありません。楽曲を再登録してください。
+</div>
+{% endif %}
+
+<script>
+(function () {
+  'use strict';
+
+  const el = document.getElementById('features-data');
+  if (!el) return;
+  const f = JSON.parse(el.textContent);
+
+  /* ── ① クロマグラム 計算 ── */
+  const sortedIdx = [...Array(f.chroma_mean.length).keys()]
+    .sort(function(a, b) { return f.chroma_mean[b] - f.chroma_mean[a]; });
+  const top1Idx = sortedIdx[0];
+  const top3Set = new Set(sortedIdx.slice(0, 3));
+
+  // バー色: 1位=赤、2〜3位=橙、それ以外=紫
+  const chromaBgColors = f.chroma_mean.map(function(_, i) {
+    if (i === top1Idx)      return 'rgba(239,68,68,0.85)';
+    if (top3Set.has(i))     return 'rgba(251,146,60,0.80)';
+    return 'rgba(99,102,241,0.70)';
+  });
+
+  // 支配音階サマリーを表示
+  document.getElementById('dominant-note').textContent = f.dominant_note;
+  document.getElementById('top3-notes').textContent    = f.top3_notes.join('、');
+
+  /* ── ② クロマグラム グラフ ── */
+  new Chart(document.getElementById('chart-chroma'), {
+    type: 'bar',
+    data: {
+      labels: f.chroma_labels,
+      datasets: [
+        {
+          // 平均エネルギーの棒グラフ
+          label: '平均エネルギー',
+          data: f.chroma_mean,
+          backgroundColor: chromaBgColors,
+          borderWidth: 0,
+          order: 1,
+        },
+        {
+          // ±σ の範囲を浮動バーで表示: [mean−σ, mean+σ]
+          label: '±σ の範囲',
+          data: f.chroma_mean.map(function(m, i) {
+            return [
+              Math.max(0,   m - f.chroma_std[i]),
+              Math.min(1.0, m + f.chroma_std[i]),
+            ];
+          }),
+          backgroundColor: 'rgba(99,102,241,0.15)',
+          borderColor: 'rgba(99,102,241,0.40)',
+          borderWidth: 1,
+          order: 2,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        y: {
+          beginAtZero: true,
+          max: 1.0,
+          title: { display: true, text: 'エネルギー強度 (0〜1)' },
+        },
+        x: { title: { display: true, text: '音階' } },
+      },
+      plugins: {
+        legend: { position: 'top' },
+        tooltip: {
+          callbacks: {
+            label: function(ctx) {
+              if (ctx.datasetIndex === 0) {
+                return '平均: ' + ctx.raw.toFixed(4);
+              }
+              var r = ctx.raw;
+              return 'σ範囲: ' + r[0].toFixed(4) + ' 〜 ' + r[1].toFixed(4);
+            },
+          },
+        },
+      },
+    },
+  });
+
+  /* ── ③ クロマグラム 数値テーブル ── */
+  var hRow = document.getElementById('chroma-header-row');
+  var rkRow = document.getElementById('chroma-rank-row');
+  var mRow  = document.getElementById('chroma-mean-row');
+  var sRow  = document.getElementById('chroma-std-row');
+
+  f.chroma_labels.forEach(function(label, i) {
+    // ヘッダー
+    var th = document.createElement('th');
+    th.textContent = label;
+    hRow.appendChild(th);
+
+    // 順位セル
+    var tdRk = document.createElement('td');
+    tdRk.textContent = f.chroma_rank[i] + '位';
+    if (i === top1Idx)    { tdRk.classList.add('table-danger',  'fw-bold'); }
+    else if (top3Set.has(i)) { tdRk.classList.add('table-warning'); }
+    rkRow.appendChild(tdRk);
+
+    // 平均セル
+    var tdM = document.createElement('td');
+    tdM.textContent = f.chroma_mean[i].toFixed(4);
+    if (i === top1Idx)    { tdM.classList.add('table-danger',  'fw-bold'); }
+    else if (top3Set.has(i)) { tdM.classList.add('table-warning'); }
+    mRow.appendChild(tdM);
+
+    // 標準偏差セル
+    var tdS = document.createElement('td');
+    tdS.textContent = f.chroma_std[i].toFixed(4);
+    sRow.appendChild(tdS);
+  });
+
+  /* ── ④ MFCC グラフ ── */
+  new Chart(document.getElementById('chart-mfcc'), {
+    type: 'bar',
+    data: {
+      labels: f.mfcc_labels,
+      datasets: [
+        {
+          // 平均値の棒グラフ (負の値は下に伸びる)
+          label: '平均値',
+          data: f.mfcc_mean,
+          backgroundColor: 'rgba(16,185,129,0.75)',
+          borderColor: 'rgba(16,185,129,1)',
+          borderWidth: 1,
+          order: 1,
+        },
+        {
+          // ±σ の範囲を浮動バーで表示: [mean−σ, mean+σ]
+          label: '±σ の範囲',
+          data: f.mfcc_mean.map(function(m, i) {
+            return [m - f.mfcc_std[i], m + f.mfcc_std[i]];
+          }),
+          backgroundColor: 'rgba(16,185,129,0.18)',
+          borderColor: 'rgba(16,185,129,0.45)',
+          borderWidth: 1,
+          order: 2,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        y: { title: { display: true, text: 'ケプストラム係数値' } },
+        x: { title: { display: true, text: 'MFCC 係数番号' } },
+      },
+      plugins: {
+        legend: { position: 'top' },
+        tooltip: {
+          callbacks: {
+            label: function(ctx) {
+              var i = ctx.dataIndex;
+              if (ctx.datasetIndex === 0) {
+                return '平均: ' + f.mfcc_mean[i].toFixed(3)
+                  + '  (σ = ' + f.mfcc_std[i].toFixed(3) + ')';
+              }
+              var r = ctx.raw;
+              return 'σ範囲: ' + r[0].toFixed(3) + ' 〜 ' + r[1].toFixed(3);
+            },
+          },
+        },
+      },
+    },
+  });
+
+  /* ── ⑤ MFCC 数値テーブル ── */
+  var mfccHRow = document.getElementById('mfcc-header-row');
+  var mfccMRow = document.getElementById('mfcc-mean-row');
+  var mfccSRow = document.getElementById('mfcc-std-row');
+
+  f.mfcc_labels.forEach(function(label, i) {
+    var th = document.createElement('th');
+    th.textContent = label;
+    mfccHRow.appendChild(th);
+
+    var tdM = document.createElement('td');
+    tdM.textContent = f.mfcc_mean[i].toFixed(2);
+    mfccMRow.appendChild(tdM);
+
+    var tdS = document.createElement('td');
+    tdS.textContent = f.mfcc_std[i].toFixed(2);
+    mfccSRow.appendChild(tdS);
+  });
+
+  /* ── ⑥ スペクトル特徴量 テーブル ── */
+  var sp = f.spectral;
+
+  function interpCentroid(v) {
+    if (v < 1500) return '低め ― 暗い・重い音色';
+    if (v < 3000) return '中程度 ― バランスのとれた音色';
+    return '高め ― 明るい・軽い音色';
+  }
+  function interpRolloff(v) {
+    if (v < 2000) return '低め ― 低音成分が支配的';
+    if (v < 5000) return '中程度 ― 低音・中音がバランス';
+    return '高め ― 高音成分が豊富';
+  }
+  function interpZcr(v) {
+    if (v < 0.05) return '低め ― 滑らかな音・弦楽器・声楽系';
+    if (v < 0.15) return '中程度 ― 様々な音が混在';
+    return '高め ― 打楽器・ノイズ成分が多い';
+  }
+
+  document.getElementById('sp-centroid-val').textContent =
+    sp.centroid_mean.toLocaleString() + ' Hz  ±  ' + sp.centroid_std.toLocaleString() + ' Hz';
+  document.getElementById('sp-centroid-interp').textContent = interpCentroid(sp.centroid_mean);
+
+  document.getElementById('sp-rolloff-val').textContent =
+    sp.rolloff_mean.toLocaleString() + ' Hz  ±  ' + sp.rolloff_std.toLocaleString() + ' Hz';
+  document.getElementById('sp-rolloff-interp').textContent = interpRolloff(sp.rolloff_mean);
+
+  document.getElementById('sp-zcr-val').textContent =
+    sp.zcr_mean.toFixed(4) + '  ±  ' + sp.zcr_std.toFixed(4);
+  document.getElementById('sp-zcr-interp').textContent = interpZcr(sp.zcr_mean);
+
+})();
+</script>
+{% endblock %}

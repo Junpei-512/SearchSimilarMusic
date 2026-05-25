@@ -1,0 +1,90 @@
+{% extends "music/base.html" %}
+{% block title %}検索結果 | Music Similarity Search{% endblock %}
+
+{% block content %}
+<h2 class="mb-1">類似曲 検索結果</h2>
+
+<p class="text-muted mb-3">
+  {% if search_type == 'id' %}
+    「<strong>{{ query_song.title }}</strong>」に似た曲 (上位 {{ top_n }} 件)
+  {% else %}
+    「<strong>{{ query_name }}</strong>」に似た曲 (上位 {{ top_n }} 件)
+  {% endif %}
+</p>
+
+{# クエリ曲の再生プレーヤー (IDで検索したときのみ) #}
+{% if search_type == 'id' and query_song.audio_file %}
+<div class="card mb-4">
+  <div class="card-header small fw-semibold">検索元の曲を再生</div>
+  <div class="card-body py-2">
+    <audio controls preload="metadata"
+           aria-label="{{ query_song.title }} の再生プレーヤー">
+      <source src="{{ query_song.audio_file.url }}">
+    </audio>
+  </div>
+</div>
+{% endif %}
+
+{% if results %}
+  <div class="row row-cols-1 g-3">
+    {% for song, score in results %}
+    <div class="col">
+      <div class="card song-card">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-start">
+            <div>
+              <h5 class="card-title mb-1">
+                <span class="text-secondary me-2">#{{ forloop.counter }}</span>{{ song.title }}
+              </h5>
+              <p class="text-muted small mb-2">
+                {% if song.artist %}{{ song.artist }}{% else %}<em>アーティスト不明</em>{% endif %}
+                {% if song.duration %}&nbsp;・&nbsp;{{ song.duration_display }}{% endif %}
+              </p>
+            </div>
+            <span class="badge bg-primary badge-score">{{ score|floatformat:3 }}</span>
+          </div>
+
+          {# 類似度プログレスバー #}
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <small class="text-muted">類似度</small>
+            <div class="progress flex-grow-1 progress-sm">
+              <div class="progress-bar bg-primary similarity-fill"
+                   style="--fill: {% widthratio score 1 100 %}%"></div>
+            </div>
+          </div>
+
+          {# インライン再生プレーヤー #}
+          {% if song.audio_file %}
+            <div class="mb-2">
+              <audio controls preload="none"
+                     aria-label="{{ song.title }} の再生プレーヤー">
+                <source src="{{ song.audio_file.url }}">
+              </audio>
+            </div>
+          {% endif %}
+
+          <div class="d-flex gap-2 flex-wrap">
+            <a href="{% url 'music:song_detail' song.id %}" class="btn btn-sm btn-outline-secondary">
+              詳細・特徴量
+            </a>
+            <a href="{% url 'music:search_by_id' song.id %}" class="btn btn-sm btn-outline-primary">
+              この曲に似た曲を探す
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+{% else %}
+  <div class="alert alert-warning">
+    類似曲が見つかりませんでした。楽曲を登録してから検索してください。
+  </div>
+{% endif %}
+
+<div class="mt-4">
+  <a href="{% url 'music:index' %}" class="btn btn-outline-secondary">楽曲一覧へ戻る</a>
+  <a href="{% url 'music:search_by_file' %}" class="btn btn-outline-primary ms-2">別のファイルで検索</a>
+</div>
+{% endblock %}

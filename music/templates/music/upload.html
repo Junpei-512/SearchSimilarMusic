@@ -1,0 +1,40 @@
+{% extends "music/base.html" %}
+{% block title %}楽曲登録 | Music Similarity Search{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-md-8">
+    <h2 class="mb-4">楽曲を登録</h2>
+    <div class="card">
+      <div class="card-body p-4">
+        <form method="post" enctype="multipart/form-data">
+          {% csrf_token %}
+          {% for field in form %}
+            <div class="mb-3">
+              <label for="{{ field.id_for_label }}" class="form-label fw-semibold">
+                {{ field.label }}{% if field.field.required %} <span class="text-danger">*</span>{% endif %}
+              </label>
+              {{ field }}
+              {% if field.errors %}
+                <div class="text-danger small mt-1">{{ field.errors|join:", " }}</div>
+              {% endif %}
+              {% if field.help_text %}
+                <div class="form-text">{{ field.help_text }}</div>
+              {% endif %}
+            </div>
+          {% endfor %}
+
+          <div class="alert alert-info small">
+            登録後、音声から特徴量を自動抽出します（楽曲の長さにより数秒〜数十秒かかります）。
+          </div>
+
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary">登録する</button>
+            <a href="{% url 'music:index' %}" class="btn btn-outline-secondary">キャンセル</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
